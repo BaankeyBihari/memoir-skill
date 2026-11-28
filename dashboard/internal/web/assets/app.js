@@ -905,6 +905,18 @@
     });
   }
 
+  function formatBacklinkPath(bl) {
+    const raw = bl && bl.source_path ? String(bl.source_path) : '';
+    if (!raw) return '';
+    const marker = '/wiki/';
+    const idx = raw.indexOf(marker);
+    const wikiRel = idx >= 0 ? raw.slice(idx + marker.length) : raw;
+    if (bl.cross_wiki && bl.source_scope) {
+      return bl.source_scope + ':' + wikiRel;
+    }
+    return wikiRel;
+  }
+
   function renderBacklinks(doc) {
     const sec = document.getElementById('docBacklinks');
     const countEl = document.getElementById('docBacklinksCount');
@@ -932,6 +944,7 @@
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'backlink-card';
+      card.title = bl.source_path || '';
       card.onclick = function () { navigateToFile(bl.source_path); };
 
       const top = document.createElement('div');
@@ -954,10 +967,8 @@
       }
 
       const pathEl = document.createElement('div');
-      pathEl.className = 'mono';
-      pathEl.style.fontSize = '0.73rem';
-      pathEl.style.color = COLOR_MUTED;
-      pathEl.textContent = bl.source_path;
+      pathEl.className = 'backlink-path mono';
+      pathEl.textContent = formatBacklinkPath(bl);
 
       card.appendChild(top);
       card.appendChild(pathEl);
