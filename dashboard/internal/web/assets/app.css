@@ -18,6 +18,7 @@
   --banner-warn-text: #fde68a;
   --banner-info-text: #bae6fd;
   --sidebar-width: 320px;
+  --topbar-height: 53px;
 }
 
 [data-theme="rose-pine"] {
@@ -306,15 +307,15 @@ button.primary {
   border-right: 1px solid var(--border);
   padding: 12px 10px 24px 10px;
   overflow-y: auto;
-  max-height: calc(100vh - 53px);
+  max-height: calc(100vh - var(--topbar-height, 53px));
   position: sticky;
-  top: 53px;
+  top: var(--topbar-height, 53px);
 }
 
 .sidebar-resizer {
   position: sticky;
-  top: 53px;
-  height: calc(100vh - 53px);
+  top: var(--topbar-height, 53px);
+  height: calc(100vh - var(--topbar-height, 53px));
   width: 6px;
   margin-left: -3px;
   margin-right: -3px;
@@ -459,6 +460,10 @@ body.is-resizing-sidebar {
   border-radius: 5px;
   font-size: 0.81rem;
   color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-drag: none;
+  scroll-margin-top: var(--topbar-height, 53px);
 }
 
 .tree-file-btn:hover {

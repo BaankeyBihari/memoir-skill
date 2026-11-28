@@ -20,6 +20,7 @@
   let currentTree = null;
   let currentOrphans = [];
   let activeFilePath = '';
+  let activeFileRequestId = 0;
   let docViewMode = 'rendered';
   let eventSource = null;
   let searchScopeFilter = '';
@@ -172,7 +173,25 @@
     globalThis.addEventListener('pointercancel', finishDrag);
     resizer.addEventListener('dblclick', function () { applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, true); });
     resizer.addEventListener('keydown', function (ev) { onResizerKeyDown(ev, sidebar); });
-    globalThis.addEventListener('resize', function () { applySidebarWidth(savedSidebarWidth, false); });
+    globalThis.addEventListener('resize', function () {
+      applySidebarWidth(savedSidebarWidth, false);
+      syncTopbarHeight();
+    });
+
+    syncTopbarHeight();
+    const topbar = document.querySelector('.topbar');
+    if (topbar && typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncTopbarHeight).observe(topbar);
+    }
+  }
+
+  function syncTopbarHeight() {
+    const topbar = document.querySelector('.topbar');
+    if (!topbar) return;
+    const height = Math.ceil(topbar.getBoundingClientRect().height);
+    if (height > 0) {
+      document.documentElement.style.setProperty('--topbar-height', height + 'px');
+    }
   }
 
   function showToast(msg, kind) {
@@ -357,16 +376,29 @@
     return (datePrefix + name) || raw;
   }
 
+  function setLinkCurrent(link, selected) {
+    link.classList.toggle('active', selected);
+    if (selected) {
+      link.setAttribute('aria-current', 'page');
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+
   function createFileItem(node) {
     const link = document.createElement('a');
     link.href = HASH_FILE_PREFIX + encodeURIComponent(node.path);
-    link.className = 'tree-file-btn' + (activeFilePath === node.path ? ' active' : '');
+    link.className = 'tree-file-btn';
     link.title = node.path;
+    link.draggable = false;
+    link.dataset.path = node.path;
+    setLinkCurrent(link, activeFilePath === node.path);
     link.onclick = function (ev) {
-      if (link.hash === globalThis.location.hash && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
-        ev.preventDefault();
-        void loadFile(node.path);
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
+        return;
       }
+      ev.preventDefault();
+      navigateToFile(node.path);
     };
 
     const kind = document.createElement('span');
@@ -380,6 +412,14 @@
     link.appendChild(kind);
     link.appendChild(lbl);
     return link;
+  }
+
+  function updateActiveTreeSelection() {
+    const tree = document.getElementById('sidebarTree');
+    if (!tree) return;
+    tree.querySelectorAll('.tree-file-btn').forEach(function (el) {
+      setLinkCurrent(el, el.dataset.path === activeFilePath);
+    });
   }
 
   function appendWikiBranch(container, scopeKey, wiki) {
@@ -663,25 +703,30 @@
     }
     const targetHash = HASH_FILE_PREFIX + encodeURIComponent(relPath);
     if (globalThis.location.hash !== targetHash) {
-      globalThis.location.hash = targetHash;
-    } else {
-      loadFile(relPath);
+      history.pushState(null, '', targetHash);
     }
+    void loadFile(relPath);
   }
 
   function clearSelection(ev) {
     if (ev) ev.preventDefault();
     activeFilePath = '';
+    activeFileRequestId++;
     if (globalThis.location.hash) {
       history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
     }
     showOverviewView();
-    renderTree();
+    updateActiveTreeSelection();
   }
 
   function showOverviewView() {
     document.getElementById('overviewView').classList.remove('hidden');
     document.getElementById('documentView').classList.add('hidden');
+  }
+
+  function isOverviewVisible() {
+    const overview = document.getElementById('overviewView');
+    return !overview || !overview.classList.contains('hidden');
   }
 
   function applyDocViewMode() {
@@ -964,33 +1009,42 @@
     renderBacklinks(doc);
   }
 
+  function isCurrentFileRequest(requestId, relPath) {
+    return requestId === activeFileRequestId && activeFilePath === relPath;
+  }
+
+  async function handleFileErrorResponse(res, requestId, relPath) {
+    const err = await res.json().catch(function () { return {}; });
+    if (!isCurrentFileRequest(requestId, relPath)) return;
+    showToast(err.error || 'Failed to open file', 'error');
+    if (res.status === 404) {
+      showOverviewView();
+    }
+  }
+
   async function loadFile(relPath, scrollToStart = true) {
     if (!relPath) {
-      activeFilePath = '';
-      showOverviewView();
-      renderTree();
+      clearSelection();
       return;
     }
+    const requestId = ++activeFileRequestId;
     activeFilePath = relPath;
-    renderTree();
+    updateActiveTreeSelection();
 
     try {
       const res = await fetch('/api/file?path=' + encodeURIComponent(relPath));
       if (!res.ok) {
-        const err = await res.json().catch(function () { return {}; });
-        if (activeFilePath !== relPath) return;
-        showToast(err.error || 'Failed to open file', 'error');
-        if (res.status === 404) {
-          showOverviewView();
-        }
+        await handleFileErrorResponse(res, requestId, relPath);
         return;
       }
       const doc = await res.json();
-      if (activeFilePath !== relPath) return;
+      if (!isCurrentFileRequest(requestId, relPath)) return;
       showDocumentView(doc);
       if (scrollToStart) globalThis.scrollTo(0, 0);
     } catch {
-      if (activeFilePath === relPath) showToast('Failed to load file', 'error');
+      if (isCurrentFileRequest(requestId, relPath)) {
+        showToast('Failed to load file', 'error');
+      }
     }
   }
 
@@ -1417,15 +1471,22 @@
     };
   }
 
-  globalThis.addEventListener('hashchange', function () {
+  function syncFromLocationHash() {
     const target = parseHashFile();
-    if (target) loadFile(target);
-    else {
-      activeFilePath = '';
-      showOverviewView();
-      renderTree();
+    if (target) {
+      if (target !== activeFilePath || isOverviewVisible()) {
+        void loadFile(target);
+      }
+      return;
     }
-  });
+    activeFilePath = '';
+    activeFileRequestId++;
+    showOverviewView();
+    updateActiveTreeSelection();
+  }
+
+  globalThis.addEventListener('hashchange', syncFromLocationHash);
+  globalThis.addEventListener('popstate', syncFromLocationHash);
 
   globalThis.applyTheme = applyTheme;
   globalThis.refreshAll = refreshAll;
