@@ -73,8 +73,8 @@ func writeWebTestFile(t *testing.T, path, content string) {
 func verifyEmbeddedAssets(t *testing.T, h http.Handler) {
 	t.Helper()
 	assetChecks := map[string][]string{
-		"/assets/app.css": {".sidebar-resizer", "--sidebar-width"},
-		"/assets/app.js":  {"initSidebarResize", "formatTreeFileLabel"},
+		"/assets/app.css": {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none"},
+		"/assets/app.js":  {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false"},
 	}
 	for asset, markers := range assetChecks {
 		areq := httptest.NewRequest(http.MethodGet, asset, nil)
