@@ -53,6 +53,7 @@ func NewServer(storeRoot string, port int, hub *Hub, search *store.SearchIndex) 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 
 	sub, err := fs.Sub(assetsFS, "assets")
 	if err != nil {
@@ -102,20 +103,28 @@ func (s *Server) isAllowedOrigin(origin string) bool {
 	return u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost")
 }
 
+func (s *Server) serveEmbeddedAsset(w http.ResponseWriter, assetPath, contentType, missingMsg string) {
+	data, err := assetsFS.ReadFile(assetPath)
+	if err != nil {
+		http.Error(w, missingMsg, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set(hdrContentType, contentType)
+	w.Header().Set(hdrCacheControl, valNoCache)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := assetsFS.ReadFile("assets/index.html")
-	if err != nil {
-		http.Error(w, "missing embedded index", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set(hdrContentType, "text/html; charset=utf-8")
-	w.Header().Set(hdrCacheControl, valNoCache)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	s.serveEmbeddedAsset(w, "assets/index.html", "text/html; charset=utf-8", "missing embedded index")
+}
+
+func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {
+	s.serveEmbeddedAsset(w, "assets/favicon.svg", "image/svg+xml", "missing embedded favicon")
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {

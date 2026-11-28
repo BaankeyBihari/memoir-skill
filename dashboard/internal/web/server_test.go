@@ -73,8 +73,9 @@ func writeWebTestFile(t *testing.T, path, content string) {
 func verifyEmbeddedAssets(t *testing.T, h http.Handler) {
 	t.Helper()
 	assetChecks := map[string][]string{
-		"/assets/app.css": {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none"},
-		"/assets/app.js":  {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide"},
+		"/assets/app.css":     {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none"},
+		"/assets/app.js":      {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide"},
+		"/assets/favicon.svg": {"<svg", `viewBox="0 0 32 32"`, "#38bdf8"},
 	}
 	for asset, markers := range assetChecks {
 		areq := httptest.NewRequest(http.MethodGet, asset, nil)
@@ -118,6 +119,7 @@ func TestServerServesEmbeddedAssetsAndThemes(t *testing.T) {
 		`value="zinc-light"`,
 		`id="sidebarResizer"`,
 		`memoir-ui.sidebarWidth`,
+		`href="/assets/favicon.svg"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("index.html missing %q", want)
@@ -125,6 +127,19 @@ func TestServerServesEmbeddedAssetsAndThemes(t *testing.T) {
 	}
 
 	verifyEmbeddedAssets(t, h)
+
+	freq := httptest.NewRequest(http.MethodGet, "/favicon.ico", nil)
+	frec := httptest.NewRecorder()
+	h.ServeHTTP(frec, freq)
+	if frec.Code != http.StatusOK {
+		t.Fatalf("GET /favicon.ico status = %d, want 200", frec.Code)
+	}
+	if ct := frec.Header().Get("Content-Type"); !strings.Contains(ct, "image/svg+xml") {
+		t.Fatalf("GET /favicon.ico Content-Type = %q, want image/svg+xml", ct)
+	}
+	if !strings.Contains(frec.Body.String(), "<svg") {
+		t.Fatalf("GET /favicon.ico body missing <svg")
+	}
 
 	hreq := httptest.NewRequest(http.MethodGet, apiHealth, nil)
 	hrec := httptest.NewRecorder()
