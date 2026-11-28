@@ -119,11 +119,14 @@ func TestServerServesEmbeddedAssetsAndThemes(t *testing.T) {
 		`value="zinc-light"`,
 		`id="sidebarResizer"`,
 		`memoir-ui.sidebarWidth`,
-		`href="/assets/favicon.svg"`,
+		`href="/assets/favicon.svg?v=`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("index.html missing %q", want)
 		}
+	}
+	if strings.Contains(body, `href="/assets/favicon.svg"`) {
+		t.Fatalf("expected index.html favicon link to include version query")
 	}
 
 	verifyEmbeddedAssets(t, h)
@@ -139,6 +142,22 @@ func TestServerServesEmbeddedAssetsAndThemes(t *testing.T) {
 	}
 	if !strings.Contains(frec.Body.String(), "<svg") {
 		t.Fatalf("GET /favicon.ico body missing <svg")
+	}
+
+	vsrv := NewServer(storeRoot, 7337, hub, nil)
+	vsrv.Version = "2026.11.16"
+	vh := vsrv.Handler()
+	vreq := httptest.NewRequest(http.MethodGet, "/", nil)
+	vrec := httptest.NewRecorder()
+	vh.ServeHTTP(vrec, vreq)
+	if !strings.Contains(vrec.Body.String(), `href="/assets/favicon.svg?v=2026.11.16"`) {
+		t.Fatalf("expected versioned favicon link in index.html, got missing ?v=2026.11.16")
+	}
+	afreq := httptest.NewRequest(http.MethodGet, "/assets/favicon.svg?v=2026.11.16", nil)
+	afrec := httptest.NewRecorder()
+	vh.ServeHTTP(afrec, afreq)
+	if afrec.Code != http.StatusOK || !strings.Contains(afrec.Body.String(), "<svg") {
+		t.Fatalf("GET /assets/favicon.svg?v=2026.11.16 failed: code=%d", afrec.Code)
 	}
 
 	hreq := httptest.NewRequest(http.MethodGet, apiHealth, nil)
