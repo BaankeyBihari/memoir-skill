@@ -1437,8 +1437,23 @@
     }
   }
 
-  function connectSSE() {
+  function disconnectSSE(label = 'Paused') {
     if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    setSSEStatus('', label);
+  }
+
+  function connectSSE() {
+    if (document.hidden) {
+      disconnectSSE();
+      return;
+    }
+    if (eventSource) {
+      if (eventSource.readyState !== EventSource.CLOSED) {
+        return;
+      }
       eventSource.close();
     }
     setSSEStatus('', 'Connecting');
@@ -1467,8 +1482,23 @@
     });
 
     eventSource.onerror = function () {
+      if (!eventSource || document.hidden) {
+        return;
+      }
       setSSEStatus('error', 'Reconnecting...');
     };
+  }
+
+  function handleVisibilityChange() {
+    if (document.hidden) {
+      disconnectSSE();
+      return;
+    }
+    void refreshAll().finally(function () {
+      if (!document.hidden) {
+        connectSSE();
+      }
+    });
   }
 
   function syncFromLocationHash() {
@@ -1487,6 +1517,15 @@
 
   globalThis.addEventListener('hashchange', syncFromLocationHash);
   globalThis.addEventListener('popstate', syncFromLocationHash);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  globalThis.addEventListener('pagehide', function () {
+    disconnectSSE('Disconnected');
+  });
+  globalThis.addEventListener('pageshow', function (ev) {
+    if (ev.persisted && !document.hidden) {
+      handleVisibilityChange();
+    }
+  });
 
   globalThis.applyTheme = applyTheme;
   globalThis.refreshAll = refreshAll;
@@ -1549,14 +1588,24 @@
     }
   };
 
+  async function bootstrap() {
+    try {
+      await Promise.all([refreshTree(), refreshOrphans()]);
+      const initial = parseHashFile();
+      if (initial) {
+        await loadFile(initial);
+      }
+    } finally {
+      if (document.hidden) {
+        disconnectSSE();
+      } else {
+        connectSSE();
+      }
+    }
+  }
+
   initTheme();
   initSidebarResize();
   bindModalBackdrops();
-  connectSSE();
-  Promise.all([refreshTree(), refreshOrphans()]).then(function () {
-    const initial = parseHashFile();
-    if (initial) {
-      loadFile(initial);
-    }
-  });
+  void bootstrap();
 })();

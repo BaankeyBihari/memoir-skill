@@ -2,7 +2,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ const (
 	hdrCacheControl = "Cache-Control"
 	hdrContentType  = "Content-Type"
 	valNoCache      = "no-cache"
+	assetFavicon    = "assets/favicon.svg"
 	eventChange     = "change"
 	appName         = "memoir-ui"
 )
@@ -53,6 +56,7 @@ func NewServer(storeRoot string, port int, hub *Hub, search *store.SearchIndex) 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 
 	sub, err := fs.Sub(assetsFS, "assets")
 	if err != nil {
@@ -102,20 +106,58 @@ func (s *Server) isAllowedOrigin(origin string) bool {
 	return u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost")
 }
 
+func (s *Server) faviconVersion() string {
+	v := strings.TrimSpace(s.Version)
+	if v != "" && v != "dev" {
+		return url.QueryEscape(v)
+	}
+	if data, err := assetsFS.ReadFile(assetFavicon); err == nil {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:4])
+	}
+	return "1"
+}
+
+func (s *Server) readEmbeddedAsset(w http.ResponseWriter, assetPath, missingMsg string) ([]byte, bool) {
+	data, err := assetsFS.ReadFile(assetPath)
+	if err != nil {
+		http.Error(w, missingMsg, http.StatusInternalServerError)
+		return nil, false
+	}
+	return data, true
+}
+
+func writeEmbeddedResponse(w http.ResponseWriter, contentType string, data []byte) {
+	w.Header().Set(hdrContentType, contentType)
+	w.Header().Set(hdrCacheControl, valNoCache)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := assetsFS.ReadFile("assets/index.html")
-	if err != nil {
-		http.Error(w, "missing embedded index", http.StatusInternalServerError)
+	data, ok := s.readEmbeddedAsset(w, "assets/index.html", "missing embedded index")
+	if !ok {
 		return
 	}
-	w.Header().Set(hdrContentType, "text/html; charset=utf-8")
-	w.Header().Set(hdrCacheControl, valNoCache)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	rendered := strings.Replace(
+		string(data),
+		`href="/assets/favicon.svg"`,
+		`href="/assets/favicon.svg?v=`+s.faviconVersion()+`"`,
+		1,
+	)
+	writeEmbeddedResponse(w, "text/html; charset=utf-8", []byte(rendered))
+}
+
+func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {
+	data, ok := s.readEmbeddedAsset(w, assetFavicon, "missing embedded favicon")
+	if !ok {
+		return
+	}
+	writeEmbeddedResponse(w, "image/svg+xml", data)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
