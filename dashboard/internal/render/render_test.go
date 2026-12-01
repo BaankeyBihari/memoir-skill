@@ -62,6 +62,26 @@ func TestRenderHeadersAndBadges(t *testing.T) {
 	}
 }
 
+func TestRepeatedAgentLinesRenderAsBadges(t *testing.T) {
+	root := t.TempDir()
+	rel := "standalone/scratch--33333333/active/log-audit.md"
+	raw := "# Audit\nDate: 2026-12-01\nEvent: done.\nAgent: reviewer (20261201055100)\nAgent: (20261201060000)\n"
+	writeTestFile(t, filepath.Join(root, rel), raw)
+	doc, err := RenderDocument(root, rel, raw)
+	if err != nil {
+		t.Fatalf("RenderDocument: %v", err)
+	}
+	var agents []string
+	for _, b := range doc.Badges {
+		if b.Key == "Agent" {
+			agents = append(agents, b.Value)
+		}
+	}
+	if len(agents) != 2 || agents[0] != "reviewer (20261201055100)" || agents[1] != "(20261201060000)" {
+		t.Fatalf("expected two Agent badges in file order, got %+v", doc.Badges)
+	}
+}
+
 func TestTaskOriginSelectsDatedArchive(t *testing.T) {
 	root := t.TempDir()
 	scope := "standalone/scratch--33333333/"

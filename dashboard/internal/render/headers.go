@@ -22,6 +22,7 @@ const (
 	hdrSupersedes   = "Supersedes"
 	hdrSupersededBy = "Superseded-By"
 	hdrSources      = "Sources"
+	hdrAgent        = "Agent"
 	typeEntity      = "entity"
 )
 
@@ -58,6 +59,7 @@ var badgeHeaderKeys = map[string]bool{
 	hdrSupersedes:   true,
 	hdrSupersededBy: true,
 	hdrSources:      true,
+	hdrAgent:        true,
 }
 
 var bodyFieldKeys = map[string]bool{
@@ -111,8 +113,13 @@ func scanHeaderBlock(lines []string, startIdx int) (map[string]string, []string,
 			break
 		}
 		if badgeHeaderKeys[key] {
-			if _, exists := rawFields[key]; !exists {
+			prev, exists := rawFields[key]
+			if !exists {
 				fieldOrder = append(fieldOrder, key)
+			}
+			if exists && key == hdrAgent {
+				// Agent: is an append-only audit trail; keep every line (FR-5.4).
+				val = prev + "\n" + val
 			}
 			rawFields[key] = val
 			idx++
@@ -154,6 +161,12 @@ func buildBadgesAndSources(storeRoot, relPath string, fieldOrder []string, rawFi
 		val := rawFields[key]
 		if key == hdrSources {
 			sources = resolveSources(storeRoot, relPath, val)
+			continue
+		}
+		if key == hdrAgent {
+			for _, entry := range strings.Split(val, "\n") {
+				badges = append(badges, MetadataBadge{Key: key, Value: entry})
+			}
 			continue
 		}
 		badge := MetadataBadge{

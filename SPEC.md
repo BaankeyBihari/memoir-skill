@@ -42,11 +42,13 @@ Default store root (`$STORE_ROOT`) SHALL resolve from `$MEMOIR_STORE` if set, ot
 │       ├── workspace.json                         # {"root": "/abs/path/to/pinned/root", "last_seen": "..."}
 │       ├── wiki/                                  # Compiled by memoir-wiki across all group members
 │       └── paths/                                 # Legacy pre-group fragments, copied out lazily
-└── standalone/                                    # Scope 3: Every non-Git directory (flat), pinned or not
-    └── <project-slug>--<sha8>/                    # e.g., scratch-script--8b9c0d1e
-        ├── scope.json                             # {"root": "/abs/path/to/directory", "last_seen": "..."}
-        ├── active/
-        └── archive/
+├── standalone/                                    # Scope 3: Every non-Git directory (flat), pinned or not
+│   └── <project-slug>--<sha8>/                    # e.g., scratch-script--8b9c0d1e
+│       ├── scope.json                             # {"root": "/abs/path/to/directory", "last_seen": "..."}
+│       ├── active/
+│       └── archive/
+└── agents/                                        # Private agent stores; never read by memoir-wiki
+    └── <agent_name>/                              # e.g., reviewer; same repos/, standalone/ layout as above
 ```
 
 ## Identity and routing
@@ -83,6 +85,14 @@ with runs outside `[a-z0-9]` replaced by one hyphen and outer hyphens trimmed
   `worktree.json` is absent or names that worktree) into its hashed key, the
   same way. A store root containing
   `active/` is a v1 base directory and is rejected (SRD FR-1.8).
+* `MEMOIR_AGENT`, when set, must match `^[a-z0-9]+(-[a-z0-9]+)*$`. The agent
+  keeps writing shared fragments to the scope above and also gets a private
+  scope at the same relative path under `agents/<agent_name>/`, with copies of
+  its `clone.json`, `worktree.json` or `scope.json`. `prompt` labels the two
+  paths `Shared:` and `Private:`. An agent's `resume` loads its private
+  `state-current.md`, the shared fragments without the shared state, then its
+  private fragments; it never reads another agent's store. Supersession and
+  archiving stay within one store. Wiki scopes never include `agents/` (SRD FR-1.9).
 
 ## Wiki scopes and links
 
@@ -122,6 +132,13 @@ Archive names prepend the local date as `YYYYMMDD-`. Automatic supersession
 inserts `Superseded-By: <replacement filename>` after the older decision, reference or feedback fragment's
 `Supersedes:` field before moving the file. Older fragments without a supersession field remain valid.
 
+Each create or in-place update appends the exact line printed by `memoir.py stamp`,
+`Agent: <agent_name> (<YYYYMMDDHHMMSS>)` or `Agent: (<YYYYMMDDHHMMSS>)` in UTC,
+as the last field line below the title (in `state-current.md`, directly under
+`Updated:`). Earlier `Agent:` lines are never edited, except that
+`state-current.md` keeps only the latest. A log's age for retirement comes from its first `Agent:` timestamp,
+else its `Date:`. Fragments without an `Agent:` line remain valid.
+
 Filenames are lowercase kebab-case with no underscores, spaces or uppercase letters (e.g. `decision-use-env-vars.md`), because `archive` and the `Supersedes:` matcher only recognize that shape; any other name can never be archived or superseded. Use exactly these prefixes:
 1. `decision-{slug}.md`: explicit architectural choices, constraints or tool selections.
 2. `state-current.md`: the single dynamic snapshot of current progress.
@@ -141,6 +158,7 @@ Decision:
     Why: <one or two sentences>
     Alternatives: <rejected options and why | none>
     Deferred: <what was postponed and when to revisit | none>
+    Agent: <line printed by memoir.py stamp>
 
 Log:
 
@@ -148,6 +166,7 @@ Log:
     Date: YYYY-MM-DD
     Event: <what happened>
     Impact: <what it changes or blocks>
+    Agent: <line printed by memoir.py stamp>
 
 Task:
 
@@ -157,6 +176,7 @@ Task:
     Done: YYYY-MM-DD | none
     Origin: <fragment filename | none>
     Task: <self-contained follow-up>
+    Agent: <line printed by memoir.py stamp>
 
 Reference:
 
@@ -164,6 +184,7 @@ Reference:
     Supersedes: <reference filename | none>
     Target: <absolute path | URL>
     Why: <when to consult it>
+    Agent: <line printed by memoir.py stamp>
 
 Feedback:
 
@@ -172,11 +193,13 @@ Feedback:
     Supersedes: <feedback filename | none>
     Feedback: <the durable collaboration or style preference, stated as a rule>
     Why: <when it applies, or the correction that prompted it>
+    Agent: <line printed by memoir.py stamp>
 
 State (max 3 bullets per section):
 
     # Session State
     Updated: YYYY-MM-DD
+    Agent: <line printed by memoir.py stamp>
     ## Goal
     - <current objective>
     ## Completed

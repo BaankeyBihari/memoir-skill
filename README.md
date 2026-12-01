@@ -160,6 +160,8 @@ For agents without shell access, run `memoir.py resume | pbcopy`, clear the chat
 
 The default store is `~/.memoir`. Set `MEMOIR_STORE` to override its root. Run `memoir.py path` in your working directory to find its fragment store. Grant your agent write access to the store root if the CLI reports exit code 3. See [SPEC.md](SPEC.md) for the project, clone, worktree, pinned, and standalone layout.
 
+Set `MEMOIR_AGENT=<name>` (lowercase letters, digits and hyphens) for an agent that should keep private memory. It still shares decisions, references and feedback through the main store, and keeps its state and tasks under `agents/<name>/`, which the wiki and dashboard never read. Every fragment write appends an `Agent:` audit line from `memoir.py stamp`.
+
 ## Releases
 
 Releases use bare, 1-based, non-zero-padded CalVer tags (`YYYY.M.N`, e.g., `2026.11.3`, `2027.1.1`), so every version is also valid semver. Maintainers cut a release with `gh workflow run release.yml --ref main`, which computes the next tag, marks the release Latest, and fast-forwards the `stable` branch. Each release publishes:

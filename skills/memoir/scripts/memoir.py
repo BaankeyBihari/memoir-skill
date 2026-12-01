@@ -35,9 +35,29 @@ CLAUDE_MD = "CLAUDE.md"
 
 ARCHIVABLE_RE = re.compile(r"^(decision|log|reference|feedback|task)-[a-z0-9]+(-[a-z0-9]+)*\.md$")
 FRAGMENT_LINK_RE = re.compile(r"(?<![\w./-])(?:decision|reference|feedback|log|task)-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?![\w./-])")
+AGENT_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+STAMP_RE = re.compile(r"\((\d{14})\)$")
 
 def store_root() -> Path:
     return Path(os.environ.get("MEMOIR_STORE") or "~/.memoir").expanduser().resolve()
+
+
+def agent_name() -> str:
+    name = os.environ.get("MEMOIR_AGENT", "")
+    if name and not AGENT_RE.fullmatch(name):
+        raise ValueError(f"Invalid MEMOIR_AGENT {name}; use lowercase letters, digits and single hyphens.")
+    return name
+
+
+def private_base(store: Path, base_dir: Path, name: str) -> Path:
+    """The agent's private mirror of base_dir, with copies of its scope records for gc (FR-1.9)."""
+    agent_root = store / "agents" / name
+    for source in (base_dir / "scope.json", base_dir / "worktree.json", base_dir.parents[1] / "clone.json"):
+        if source.is_file():
+            target = agent_root / source.relative_to(store)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    return agent_root / base_dir.relative_to(store)
 
 
 def scope_id(root: Path, identity: Path) -> str:
@@ -357,11 +377,16 @@ def init_store(base_dir: Path):
     return active_dir, archive_dir
 
 
-def generate_prompt(base_dir: Path):
+def generate_prompt(base_dir: Path, private: Path | None = None):
     active_dir = base_dir / "active"
     print("SYSTEM CONTEXT INJECTION:")
-    print("Your Memoir store is active. You must write all files strictly to this absolute path:")
-    print(f"{active_dir.absolute()}")
+    if private is None:
+        print("Your Memoir store is active. You must write all files strictly to this absolute path:")
+        print(f"{active_dir.absolute()}")
+        return
+    print("Your Memoir store is active. You must write all files strictly to one of these absolute paths:")
+    print(f"Shared: {active_dir.absolute()}")
+    print(f"Private: {(private / 'active').absolute()}")
 
 
 def _superseded_names(path: Path) -> list[str]:
@@ -434,6 +459,15 @@ def retired_by_age_or_status(path: Path, today: date, max_age: int) -> bool:
         return False
     # Only leading fields carry lifecycle metadata. Examples in the body do not.
     headers = path.read_text(encoding=UTF8).split("\n\n", 1)[0].splitlines()
+    if path.name.startswith("log-"):
+        # The first CLI-written stamp beats the LLM-typed Date: (FR-2.3).
+        stamp = STAMP_RE.search(next((line.rstrip() for line in headers if line.startswith("Agent:")), ""))
+        try:
+            written = datetime.strptime(stamp[1], "%Y%m%d%H%M%S").replace(tzinfo=UTC).astimezone().date() if stamp else None
+        except ValueError:
+            written = None
+        if written is not None:
+            return (today - written).days > max_age
     key = "Status:" if path.name.startswith("task-") else "Date:"
     values = [line.removeprefix(key).strip() for line in headers if line.startswith(key)]
     if len(values) != 1:
@@ -449,12 +483,15 @@ def retired_by_age_or_status(path: Path, today: date, max_age: int) -> bool:
         return False
 
 
-def archive_selected(args: argparse.Namespace, store: Path, base_dir: Path):
+def archive_selected(args: argparse.Namespace, store: Path, base_dir: Path, private: Path | None = None):
     targets = {base_dir / "active" / f: f for f in args.files}
     links = {}
     if args.retired or args.superseded:
-        scopes = members_of(store, base_dir)
-        links = find_superseded(scopes)
+        # Supersession never crosses from the private store to the shared one (FR-2.3).
+        groups = [members_of(store, base_dir)] + ([[private]] if private else [])
+        scopes = [s for group in groups for s in group]
+        for group in groups:
+            links.update(find_superseded(group))
         targets.update((p, p.name) for p in links)
         if args.retired:
             raw = os.environ.get("MEMOIR_LOG_MAX_AGE_DAYS", "30")
@@ -519,9 +556,10 @@ def active_file_sizes(base_dir: Path, scopes: list[Path], extra: list[Path]) -> 
     return sizes
 
 
-def generate_resume(base_dir: Path, scopes: list[Path], extra: list[Path], peek: bool = False):
-    files = active_file_sizes(base_dir, scopes, extra)
-    generate_prompt(base_dir)
+def generate_resume(base_dir: Path, scopes: list[Path], extra: list[Path], peek: bool = False, private: Path | None = None):
+    # An agent's state is private; the shared state belongs to the main session (FR-2.4).
+    files = active_file_sizes(private or base_dir, scopes, extra + ([private] if private else []))
+    generate_prompt(base_dir, private)
     if not files:
         print("\nNo recorded session found. Start fresh.")
     else:
@@ -556,14 +594,15 @@ def _orphan_missing_root(record: Path) -> str | None:
 
 
 def collect_orphans(store: Path, prune: bool) -> None:
-    for pattern in ("repos/*/clones/*/clone.json", "pinned/*/workspace.json", "standalone/*/scope.json"):
-        for record in sorted(store.glob(pattern)):
-            missing = _orphan_missing_root(record)
-            if missing is None:
-                continue
-            print(f"[Memoir] Orphan: {record.parent} (missing directory {missing})")
-            if prune:
-                shutil.rmtree(record.parent)
+    patterns = ("repos/*/clones/*/clone.json", "pinned/*/workspace.json", "standalone/*/scope.json")
+    roots = (store, *sorted(store.glob("agents/*")))  # Private agent scopes are orphaned the same way (FR-2.7).
+    for record in (r for root in roots for pattern in patterns for r in sorted(root.glob(pattern))):
+        missing = _orphan_missing_root(record)
+        if missing is None:
+            continue
+        print(f"[Memoir] Orphan: {record.parent} (missing directory {missing})")
+        if prune:
+            shutil.rmtree(record.parent)
 
 
 def wiki_scope(store: Path, base_dir: Path) -> tuple[Path, list[Path]] | None:
@@ -779,6 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("prompt", help="Print the absolute path instruction for LLM injection")
 
     subparsers.add_parser("wiki-diff", help="List new, changed and missing wiki sources")
+    subparsers.add_parser("stamp", help="Print the Agent: audit line for a fragment write")
 
     resume_parser = subparsers.add_parser("resume", help="Generate the exact prompt to load active files for the next session")
     resume_parser.add_argument("--with", dest="siblings", action="append", default=[], metavar="KEY",
@@ -804,6 +844,7 @@ def _run_store_command(
     args: argparse.Namespace,
     store: Path,
     base_dir: Path,
+    private: Path | None = None,
 ) -> None:
     if args.command == "path":
         print(base_dir.absolute())
@@ -820,14 +861,14 @@ def _run_store_command(
         directory = os.open(store, os.O_RDONLY)
         try:
             fcntl.flock(directory, fcntl.LOCK_EX)
-            archive_selected(args, store, base_dir)
+            archive_selected(args, store, base_dir, private)
         finally:
             os.close(directory)
     elif args.command == "prompt":
-        generate_prompt(base_dir)
+        generate_prompt(base_dir, private)
     elif args.command == "resume":
         extra = [sibling(store, base_dir, key, other_clones=True) for key in args.siblings]
-        generate_resume(base_dir, members_of(store, base_dir), extra, args.peek)
+        generate_resume(base_dir, members_of(store, base_dir), extra, args.peek, private)
     elif args.command == "adopt":
         adopt(base_dir, sibling(store, base_dir, args.key))
 
@@ -835,6 +876,11 @@ def _run_store_command(
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    agent = agent_name()
+    if args.command == "stamp":
+        written = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+        print(f"Agent: {agent} ({written})" if agent else f"Agent: ({written})")
+        return
     if args.command == "project-init":
         project_init(args.skill, args.target)
         return
@@ -849,10 +895,13 @@ def main() -> None:
         return
     read_only = args.command in {"path", "scope", "wiki-diff"}
     base_dir = resolve_store(store, not read_only)
+    private = private_base(store, base_dir, agent) if agent and not read_only else None
     if not read_only:
         check_access(base_dir)
+        if private:
+            check_access(private)
         migrate_legacy(base_dir)
-    _run_store_command(parser, args, store, base_dir)
+    _run_store_command(parser, args, store, base_dir, private)
 
 if __name__ == "__main__":
     try:
