@@ -91,3 +91,17 @@ func TestSearchIndexTagsGroupMembersAsPinned(t *testing.T) {
 		t.Fatalf("expected only the ungrouped note under standalone, got %+v", loose)
 	}
 }
+
+func TestSearchIndexSkipsPrivateAgentStores(t *testing.T) {
+	root := t.TempDir()
+	private := filepath.Join(root, "agents", "reviewer", dirStandalone, "x--33333333")
+	mustWriteFile(t, filepath.Join(private, fileScopeJSON), `{"root":"/x"}`)
+	mustWriteFile(t, filepath.Join(private, dirActive, "log-private.md"), "# Private\nEvent: secret note.\n")
+	idx := NewSearchIndex(root)
+	if err := idx.Rebuild(); err != nil {
+		t.Fatalf("Rebuild failed: %v", err)
+	}
+	if hits := idx.Query("secret", "", "", 20); len(hits) != 0 {
+		t.Fatalf("expected private agent store to stay out of search, got %+v", hits)
+	}
+}

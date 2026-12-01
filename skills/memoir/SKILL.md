@@ -17,6 +17,8 @@ Write only to the absolute active directory printed by `memoir.py prompt`. Don't
 - Otherwise, if you can run shell commands, run `python3 <this-skill-dir>/scripts/memoir.py prompt` and use the path it prints.
 - Otherwise, ask the user to run `memoir.py prompt` and paste the output.
 
+When `MEMOIR_AGENT` is set, the output has a `Shared:` and a `Private:` path. Write `state-current.md` and tasks to `Private:`, and decisions, references and feedback to `Shared:`. Write a log to `Shared:` when the main session or another agent would act on it, else to `Private:`. Each fragment lives in one path only; never copy it into both.
+
 ## Store Access
 Memoir keeps project scopes under one global store. If the CLI reports `No write access` or a fragment write is denied, show the absolute path from the error. Ask the user to grant access to the store root (default `~/.memoir`, or `$MEMOIR_STORE`). In Claude Code, use `/add-dir` with the absolute store root. Retry the same command after access is granted and use its printed path.
 If the CLI prints `Migrated`, `already migrated`, `not migrated` or `is a v1 store`, relay that line to the user verbatim. Never delete the old store yourself.
@@ -32,6 +34,8 @@ Filenames are lowercase kebab-case with no underscores, spaces or uppercase lett
 
 The slug is 2 to 5 words describing the content. If the file already exists, append `-2`, `-3`, and so on. Update state and task completion in place. Keep completed tasks until reload archives them.
 
+Each time you create or update a fragment, run `python3 <this-skill-dir>/scripts/memoir.py stamp` and append the exact line it prints as the last field line, after any existing `Agent:` lines. Never type the agent name or time yourself, and never edit earlier `Agent:` lines. `state-current.md` keeps only the latest `Agent:` line, directly under `Updated:`.
+
 Decision:
 
     # <Title>
@@ -41,6 +45,7 @@ Decision:
     Why: <one or two sentences>
     Alternatives: <rejected options and why | none>
     Deferred: <what was postponed and when to revisit | none>
+    Agent: <line printed by memoir.py stamp>
 
 Log:
 
@@ -48,6 +53,7 @@ Log:
     Date: YYYY-MM-DD
     Event: <what happened>
     Impact: <what it changes or blocks>
+    Agent: <line printed by memoir.py stamp>
 
 Task:
 
@@ -57,6 +63,7 @@ Task:
     Done: YYYY-MM-DD | none
     Origin: <fragment filename that raised it | none>
     Task: <self-contained next step>
+    Agent: <line printed by memoir.py stamp>
 
 Reference:
 
@@ -64,6 +71,7 @@ Reference:
     Supersedes: <reference filename | none>
     Target: <absolute path | URL>
     Why: <when to consult it>
+    Agent: <line printed by memoir.py stamp>
 
 Feedback:
 
@@ -72,11 +80,13 @@ Feedback:
     Supersedes: <feedback filename | none>
     Feedback: <the durable collaboration or style preference, stated as a rule>
     Why: <when it applies, or the correction that prompted it>
+    Agent: <line printed by memoir.py stamp>
 
 State (max 3 bullets per section):
 
     # Session State
     Updated: YYYY-MM-DD
+    Agent: <line printed by memoir.py stamp>
     ## Goal
     - <current objective>
     ## Completed
