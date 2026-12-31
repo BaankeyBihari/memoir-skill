@@ -28,6 +28,7 @@
     <div class="brand-bar">
       <a href="/" class="brand" onclick="clearSelection(event)">memoir-ui</a>
       <span id="storePathBadge" class="store-pill mono" title="Active Memoir store root">loading...</span>
+      <select id="storeSelect" class="store-select mono hidden" aria-label="Memoir store" onchange="selectStore(this.value)"></select>
     </div>
     <div class="header-actions">
       <button id="searchTriggerBtn" type="button" class="search-trigger" onclick="openSearchModal()" title="Full-text search across store">
@@ -53,6 +54,10 @@
       <button id="refreshBtn" type="button" onclick="refreshAll()">&#x21bb; Refresh</button>
     </div>
   </header>
+  <div id="storeWarning" class="store-warning hidden" role="alert">
+    <span id="storeWarningText"></span>
+    <button type="button" class="store-warning-close" aria-label="Dismiss" onclick="dismissStoreWarning()">&times;</button>
+  </div>
 
   <div class="app-layout">
     <aside id="sidebar" class="sidebar" aria-label="Store navigation">

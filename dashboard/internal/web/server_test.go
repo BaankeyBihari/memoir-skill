@@ -73,8 +73,8 @@ func writeWebTestFile(t *testing.T, path, content string) {
 func verifyEmbeddedAssets(t *testing.T, h http.Handler) {
 	t.Helper()
 	assetChecks := map[string][]string{
-		"/assets/app.css":     {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none"},
-		"/assets/app.js":      {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide"},
+		"/assets/app.css":     {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none", ".backlink-path"},
+		"/assets/app.js":      {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide", "formatBacklinkPath"},
 		"/assets/favicon.svg": {"<svg", `viewBox="0 0 32 32"`, "#38bdf8"},
 	}
 	for asset, markers := range assetChecks {
@@ -446,5 +446,79 @@ func readSSEBlock(t *testing.T, r *bufio.Reader) string {
 		if line == "\n" || err == io.EOF {
 			return b.String()
 		}
+	}
+}
+
+func TestStoreMenuSelectsCachedStoreByIndex(t *testing.T) {
+	hub := NewHub()
+	defer hub.Close()
+	events, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(filepath.Join(dir, "store.json"), []byte(`{"schema":2}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := &store.StoreCache{Path: filepath.Join(t.TempDir(), "stores.json")}
+	for _, dir := range []string{second, first} {
+		if err := cache.Touch(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer(first, 7337, hub, nil)
+	srv.Cache, srv.Warning = cache, "typo is not a memoir store"
+	var selected string
+	srv.OnSelect = func(root string) (*store.SearchIndex, error) {
+		selected = root
+		return store.NewSearchIndex(root), nil
+	}
+	h := srv.Handler()
+	call := func(method, body string) (int, map[string]any) {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, map[string]string{
+			http.MethodGet: "/api/stores", http.MethodPost: "/api/stores/select",
+		}[method], reader))
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	code, out := call(http.MethodGet, "")
+	if code != http.StatusOK || out["current"] != first || out["warning"] != srv.Warning || len(out["stores"].([]any)) != 2 {
+		t.Fatalf("GET /api/stores = %d %v", code, out)
+	}
+	for _, bad := range []string{`{"index": 5}`, `{"index": -1}`, `{}`, `{"path": "/etc"}`, `not json`} {
+		if code, _ := call(http.MethodPost, bad); code != http.StatusBadRequest {
+			t.Fatalf("select %s = %d, want 400", bad, code)
+		}
+	}
+	if code, _ := call(http.MethodPost, `{"index": 1}`); code != http.StatusOK || selected != second {
+		t.Fatalf("select index 1 = %d, selected %q", code, selected)
+	}
+	if _, out := call(http.MethodGet, ""); out["current"] != second || out["warning"] != "" {
+		t.Fatalf("after select: %v", out)
+	}
+	select {
+	case ev := <-events:
+		if ev.Type != "store" || ev.Path != second {
+			t.Fatalf("broadcast = %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no store event broadcast")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/stores/select", strings.NewReader(`{"index": 0}`))
+	req.Header.Set(hdrOrigin, evilOriginURL)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign origin select = %d, want 403", rec.Code)
 	}
 }

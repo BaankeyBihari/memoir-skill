@@ -42,6 +42,31 @@ def store_root() -> Path:
     return Path(os.environ.get("MEMOIR_STORE") or "~/.memoir").expanduser().resolve()
 
 
+STORE_MARKER = "store.json"
+STORE_SCHEMA = 2
+STORE_ENTRIES = {"repos", "pinned", "standalone", "agents", "pinned.json", "manifest.json", "config.toml"}
+
+
+def ensure_store_marker(store: Path) -> None:
+    """Validate store.json, or write it for a new or pre-marker store; refuse foreign folders (FR-1.10)."""
+    marker = store / STORE_MARKER
+    if marker.is_file():
+        try:
+            schema = json.loads(marker.read_text(encoding=UTF8)).get("schema")
+        except (ValueError, AttributeError):
+            schema = None
+        if schema != STORE_SCHEMA:
+            raise ValueError(f"{store} has an unsupported store.json (schema {schema}); upgrade memoir or check MEMOIR_STORE.")
+        return
+    if store.is_dir() and any(store.iterdir()) and not any((store / name).exists() for name in STORE_ENTRIES):
+        raise ValueError(f"{store} is not a memoir store (no store.json); check MEMOIR_STORE.")
+    version_file = Path(__file__).resolve().parents[1] / "VERSION"
+    version = version_file.read_text(encoding=UTF8).strip() if version_file.is_file() else "dev"
+    data = {"schema": STORE_SCHEMA, "created_by": version or "dev", "created_at": datetime.now(UTC).isoformat()}
+    store.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker, json.dumps(data) + "\n")
+
+
 def agent_name() -> str:
     name = os.environ.get("MEMOIR_AGENT", "")
     if name and not AGENT_RE.fullmatch(name):
@@ -887,6 +912,8 @@ def main() -> None:
     store = store_root()
     if (store / "active").is_dir():
         raise ValueError(f"{store} is a v1 store (has active/); unset or repoint MEMOIR_STORE to a v2 store root.")
+    if args.command not in {"path", "scope", "wiki-diff"} and (args.command != "gc" or args.prune):
+        ensure_store_marker(store)
     if args.command == "gc":
         collect_orphans(store, args.prune)
         return
