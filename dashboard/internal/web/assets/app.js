@@ -1076,6 +1076,72 @@
     row.appendChild(pruneBtn);
   }
 
+  let storeWarningDismissed = false;
+
+  // Store menu and fallback warning (FR-5.7). The server only takes an index into its cached list.
+  async function refreshStores() {
+    try {
+      const res = await fetch('/api/stores');
+      if (!res.ok) return;
+      const data = await res.json();
+      const stores = data.stores || [];
+      const select = document.getElementById('storeSelect');
+      const badge = document.getElementById('storePathBadge');
+      select.innerHTML = '';
+      if (!stores.includes(data.current)) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = data.current;
+        opt.disabled = true;
+        opt.selected = true;
+        select.appendChild(opt);
+      }
+      stores.forEach(function (path, i) {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = path;
+        opt.selected = path === data.current;
+        select.appendChild(opt);
+      });
+      const hasChoice = select.options.length > 1;
+      select.classList.toggle('hidden', !hasChoice);
+      badge.classList.toggle('hidden', hasChoice);
+      select.title = data.current;
+
+      const banner = document.getElementById('storeWarning');
+      document.getElementById('storeWarningText').textContent = data.warning || '';
+      banner.classList.toggle('hidden', !data.warning || storeWarningDismissed);
+    } catch {
+      // The store menu is optional; the tree still loads without it.
+    }
+  }
+
+  async function selectStore(value) {
+    if (value === '') return;
+    try {
+      const res = await fetch('/api/stores/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: Number(value) }),
+      });
+      if (!res.ok) throw new Error('select failed');
+      reloadForNewStore();
+    } catch {
+      showToast('Failed to switch store', 'error');
+      void refreshStores();
+    }
+  }
+
+  // File paths belong to the old store, so drop the hash when the store changes.
+  function reloadForNewStore() {
+    globalThis.location.href = globalThis.location.pathname;
+  }
+
+  function dismissStoreWarning() {
+    storeWarningDismissed = true;
+    document.getElementById('storeWarning').classList.add('hidden');
+  }
+
   async function refreshOrphans() {
     try {
       const res = await fetch('/api/gc');
@@ -1431,7 +1497,7 @@
   }
 
   async function refreshAll() {
-    await Promise.all([refreshTree(), refreshOrphans()]);
+    await Promise.all([refreshTree(), refreshOrphans(), refreshStores()]);
     if (activeFilePath) {
       await loadFile(activeFilePath, false);
     }
@@ -1462,6 +1528,8 @@
     eventSource.addEventListener('connected', function () {
       setSSEStatus('live', 'Live');
     });
+
+    eventSource.addEventListener('store', reloadForNewStore);
 
     eventSource.addEventListener('change', function (msg) {
       let ev = { type: 'change' };
@@ -1528,6 +1596,8 @@
   });
 
   globalThis.applyTheme = applyTheme;
+  globalThis.selectStore = selectStore;
+  globalThis.dismissStoreWarning = dismissStoreWarning;
   globalThis.refreshAll = refreshAll;
   globalThis.clearEventLog = clearEventLog;
   globalThis.clearSelection = clearSelection;
@@ -1590,7 +1660,7 @@
 
   async function bootstrap() {
     try {
-      await Promise.all([refreshTree(), refreshOrphans()]);
+      await Promise.all([refreshTree(), refreshOrphans(), refreshStores()]);
       const initial = parseHashFile();
       if (initial) {
         await loadFile(initial);

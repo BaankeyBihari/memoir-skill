@@ -9,10 +9,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BaankeyBihari/memoir-skill/dashboard/internal/store"
 )
 
 const (
@@ -22,28 +25,78 @@ const (
 	cmdShutdown  = "shutdown"
 )
 
-func TestResolveStoreRoot(t *testing.T) {
+func markedStore(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "store.json"), []byte(`{"schema":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
+// chdir is t.Chdir for the go 1.23 module floor.
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	prev, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prev) })
+}
+
+func TestResolveStore(t *testing.T) {
 	base := t.TempDir()
-	envStore := filepath.Join(base, "env-memoir-store")
-	explicitStore := filepath.Join(base, "explicit-store")
+	t.Setenv("HOME", base)
+	def := filepath.Join(base, ".memoir")
+	cache := &store.StoreCache{Path: filepath.Join(base, "config", "stores.json")}
+	envStore := markedStore(t, filepath.Join(base, "env-store"))
+	explicitStore := markedStore(t, filepath.Join(base, "explicit-store"))
+	resolve := func(explicit string) (string, string) {
+		t.Helper()
+		root, warning, err := resolveStore(explicit, cache)
+		if err != nil {
+			t.Fatalf("resolveStore(%q): %v", explicit, err)
+		}
+		return root, warning
+	}
+
 	t.Setenv("MEMOIR_STORE", envStore)
+	if root, warning := resolve(""); root != envStore || warning != "" {
+		t.Fatalf("env store: got %q %q", root, warning)
+	}
+	if root, _ := resolve(explicitStore); root != explicitStore {
+		t.Fatalf("explicit store: got %q", root)
+	}
+	if got := cache.List(); !slices.Equal(got, []string{explicitStore, envStore}) {
+		t.Fatalf("cache = %v", got)
+	}
 
-	got, err := resolveStoreRoot("")
-	if err != nil {
-		t.Fatalf("resolveStoreRoot env: %v", err)
+	invalid := filepath.Join(base, "typo")
+	root, warning := resolve(invalid)
+	if root != def || !strings.Contains(warning, invalid+" is not a memoir store") {
+		t.Fatalf("invalid store: got %q %q", root, warning)
 	}
-	want, _ := filepath.Abs(envStore)
-	if got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	if slices.Contains(cache.List(), invalid) {
+		t.Fatal("invalid store was cached")
 	}
 
-	gotExplicit, err := resolveStoreRoot(explicitStore)
-	if err != nil {
-		t.Fatalf("resolveStoreRoot explicit: %v", err)
+	t.Setenv("MEMOIR_STORE", "")
+	chdir(t, envStore)
+	if root, _ := resolve(""); root != envStore {
+		t.Fatalf("cached launch dir: got %q", root)
 	}
-	wantExplicit, _ := filepath.Abs(explicitStore)
-	if gotExplicit != wantExplicit {
-		t.Fatalf("got %q, want %q", gotExplicit, wantExplicit)
+	chdir(t, base)
+	if root, warning := resolve(""); root != def || warning != "" {
+		t.Fatalf("uncached launch dir: got %q %q", root, warning)
 	}
 }
 
@@ -163,11 +216,9 @@ func TestLifecycle(t *testing.T) {
 	}
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	_ = ln.Close()
-	store := filepath.Join(tmp, "store")
-	if err := os.Mkdir(store, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	env := append(os.Environ(), "HOME="+tmp, "XDG_CACHE_HOME="+filepath.Join(tmp, "cache"), "BROWSER=true", "MEMOIR_STORE="+store)
+	store := markedStore(t, filepath.Join(tmp, "store"))
+	env := append(os.Environ(), "HOME="+tmp, "XDG_CACHE_HOME="+filepath.Join(tmp, "cache"),
+		"XDG_CONFIG_HOME="+filepath.Join(tmp, "config"), "BROWSER=true", "MEMOIR_STORE="+store)
 	run := func(args ...string) (string, error) {
 		cmd := exec.Command(bin, append(args, "--port", port)...)
 		cmd.Env = env
