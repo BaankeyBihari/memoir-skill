@@ -118,7 +118,7 @@ memoir-ui --port 7337 --store ~/.memoir --open
 
 Run `/memoir init` for memory capture, `/memoir-wiki init` for wiki lookup, or both in either order. Each command maintains its own guarded block at the Git worktree root, pinned workspace root, or current directory. Setup uses the existing project instruction file and creates `AGENTS.md` by default. When `CLAUDE.md` imports `AGENTS.md`, the shared file receives the block. When both files are independent, choose a filename. Repeating setup updates only that skill's block.
 
-With wiki lookup enabled, project knowledge searches consult the current wiki index when it exists. An Explore subagent uses the `memoir-wiki` skill when available, with direct lookup as a fallback. Automatic searches return cited findings without writing. Explicit `/memoir-wiki query` can still file a reusable synthesis.
+With wiki lookup enabled, project knowledge searches consult the current wiki index when it exists. The agent runs the `memoir-wiki` lookup directly, and hands it to an Explore subagent only inside a wider delegated investigation. Automatic searches return cited findings without writing. Explicit `/memoir-wiki query` can still file a reusable synthesis.
 
 For manual capture setup, paste this block into `~/.claude/CLAUDE.md` (all projects), a repository's `CLAUDE.md` (one project), or `AGENTS.md` (Codex and other agents). The same block lives in [skills/memoir/references/always-on.md](skills/memoir/references/always-on.md).
 
