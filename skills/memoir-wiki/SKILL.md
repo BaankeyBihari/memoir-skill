@@ -14,7 +14,7 @@ From the user's project directory, run `python3 <this-skill-dir>/../memoir/scrip
 ## Automatic project knowledge lookup
 For an automatic lookup, run `memoir.py scope` as described below. If there is no scope or its `wiki/index.md` is missing, continue the original search immediately. Leave wiki creation, ingestion, and pinning to an explicit request.
 
-With an index present, give an Explore subagent the question, current project directory, and the instruction to use the `memoir-wiki` skill's **automatic read-only query**. If delegation is unavailable, disabled, or the subagent cannot load the skill, do that lookup directly. An agent receiving the lookup performs it directly.
+With an index present, run the **automatic read-only query** yourself: it is a handful of reads (the index and two to four pages), so a subagent costs more than it saves. Hand it to an Explore subagent only when the lookup is one part of a wider investigation already being delegated. An agent receiving the lookup performs it directly.
 
 Follow query steps 1–3 and return findings, `[[page-path]]` citations, and any gaps. Stop before filing a synthesis or writing to the wiki, index, or log. Use the findings in the original task, check claims about current behavior against the checkout, and continue with other evidence where the wiki is incomplete or stale.
 
@@ -46,15 +46,15 @@ Fold new and changed fragments into the wiki (FR-4.2). Ingest is incremental: th
 1. List what changed with `python3 <this-skill-dir>/../memoir/scripts/memoir.py wiki-diff`.
 
    It covers `active/` and `archive/` of every directory `scope` prints: each clone path of a repository, or each member folder of a pinned group (keyed relative to the scope root, e.g. `../../standalone/<slug>/active/...`). It skips files whose relative path and SHA-256 match the watermark, and excludes tasks and state snapshots in both directories. Each output line is `new`, `changed` or `missing`, then the hash, then the path. No lines means the wiki is current: reply "Wiki is up to date." and stop.
-2. Pair archive moves before synthesis (step 4). Read each remaining `new` and `changed` fragment. For `changed`, also read the pages its watermark entry lists. Read `index.md` and every page you're about to touch before editing it, so you merge with what's there rather than overwrite it.
-3. Synthesize each fragment into the page for its topic, using the templates in `references/schema.md`:
+2. Pair archive moves first (step 3). Then read each remaining `new` and `changed` fragment. For `changed`, also read the pages its watermark entry lists. Read `index.md` and every page you're about to touch before editing it, so you merge with what's there rather than overwrite it.
+3. Match a missing `active/<filename>` to a new `archive/YYYYMMDD-<filename>` under the **same fragment directory**. Compare the prior hash when several dates match; leave ambiguous pairs unmerged and report them. For a simple move, update the source path on the existing pages and carry their page list to the new watermark key. A manually archived or aged-out fragment needs no back-link: preserve the topic-page body and avoid a second entry. When the archived copy contains `Superseded-By:`, retain its entry as history and link to the replacement. Apply this to decisions, references and individual conventions on shared pages. Keep unrelated entries current. If a decision's replacement is on another page, use its superseded status and page link. Synthesize genuinely changed content once.
+4. Synthesize each fragment into the page for its topic, using the templates in `references/schema.md`:
    - `decision-*.md`, active or archived, goes to `decisions/<topic>.md`.
    - `reference-*.md` goes to `entities/<name>.md`. References with the same `Target:` share a page.
    - `log-*.md` goes to `troubleshooting/<area>.md`.
    - `feedback-*.md` goes to `conventions.md`.
 
    Write the fact in the page's own words and merge it into the existing page; never paste the fragment in. A wiki of raw copies is just a second, worse archive. Add `[[wikilinks]]` to related pages, and add the fragment's path to `Sources:`.
-4. Match a missing `active/<filename>` to a new `archive/YYYYMMDD-<filename>` under the **same fragment directory**. Compare the prior hash when several dates match; leave ambiguous pairs unmerged and report them. For a simple move, update the source path on the existing pages and carry their page list to the new watermark key. A manually archived or aged-out fragment needs no back-link: preserve the topic-page body and avoid a second entry. When the archived copy contains `Superseded-By:`, retain its entry as history and link to the replacement. Apply this to decisions, references and individual conventions on shared pages. Keep unrelated entries current. If a decision's replacement is on another page, use its superseded status and page link. Synthesize genuinely changed content once.
 5. Flag conflicts instead of resolving them silently. When a fragment contradicts a page and no supersession chain explains it, for example two worktrees that decided differently, keep both claims under a `> Contradiction:` callout and list it in the log entry. Only the user can say which one is right.
 6. For a `missing` fragment that isn't a move, keep the wiki content, because knowledge outlives a pruned clone. Drop only its watermark entry.
 7. Update `index.md` so every page appears once, with a one-line summary.
