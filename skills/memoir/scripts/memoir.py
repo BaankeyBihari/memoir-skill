@@ -404,7 +404,7 @@ def init_store(base_dir: Path):
 
 def generate_prompt(base_dir: Path, private: Path | None = None):
     active_dir = base_dir / "active"
-    print("SYSTEM CONTEXT INJECTION:")
+    print("Memoir session context:")
     if private is None:
         print("Your Memoir store is active. Write memoir fragments only to this absolute path; files written elsewhere are invisible to reload:")
         print(f"{active_dir.absolute()}")
