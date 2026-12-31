@@ -406,10 +406,10 @@ def generate_prompt(base_dir: Path, private: Path | None = None):
     active_dir = base_dir / "active"
     print("SYSTEM CONTEXT INJECTION:")
     if private is None:
-        print("Your Memoir store is active. You must write all files strictly to this absolute path:")
+        print("Your Memoir store is active. Write memoir fragments only to this absolute path; files written elsewhere are invisible to reload:")
         print(f"{active_dir.absolute()}")
         return
-    print("Your Memoir store is active. You must write all files strictly to one of these absolute paths:")
+    print("Your Memoir store is active. Write memoir fragments only to one of these absolute paths; files written elsewhere are invisible to reload:")
     print(f"Shared: {active_dir.absolute()}")
     print(f"Private: {(private / 'active').absolute()}")
 
