@@ -224,6 +224,46 @@ def test_log_age_prefers_first_stamp(tmp_path, monkeypatch, store):
     assert sorted(p.name for p in active.glob("log-*")) == ["log-future-stamp.md", "log-new-stamp.md"]
 
 
+def run(cwd, *args):
+    return subprocess.run([sys.executable, SCRIPT, *args], check=False, cwd=cwd, capture_output=True, text=True)
+
+
+def test_store_marker(tmp_path, monkeypatch, store):
+    marker = store / "store.json"
+    for read_only in (("path",), ("scope",), ("gc",)):
+        cli(tmp_path, *read_only)
+    assert not marker.exists()
+    cli(tmp_path, "init")
+    data = json.loads(marker.read_text(encoding=UTF8))
+    assert data["schema"] == 2
+    assert data["created_by"]
+    assert datetime.fromisoformat(data["created_at"]).tzinfo
+    before = marker.read_text(encoding=UTF8)
+    cli(tmp_path, "prompt")
+    assert marker.read_text(encoding=UTF8) == before
+    # A pre-marker store is recognized by its layout and backfilled.
+    old = tmp_path / "old"
+    (old / "repos").mkdir(parents=True)
+    monkeypatch.setenv("MEMOIR_STORE", str(old))
+    cli(tmp_path, "prompt")
+    assert json.loads((old / "store.json").read_text(encoding=UTF8))["schema"] == 2
+    # A non-empty foreign folder is refused untouched.
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    write(foreign / "notes.txt", "hi")
+    monkeypatch.setenv("MEMOIR_STORE", str(foreign))
+    result = run(tmp_path, "init")
+    assert result.returncode == 1
+    assert "is not a memoir store (no store.json)" in result.stderr
+    assert sorted(p.name for p in foreign.iterdir()) == ["notes.txt"]
+    # An unknown schema is refused.
+    write(old / "store.json", '{"schema": 3}')
+    monkeypatch.setenv("MEMOIR_STORE", str(old))
+    result = run(tmp_path, "prompt")
+    assert result.returncode == 1
+    assert "unsupported store.json (schema 3)" in result.stderr
+
+
 def test_gc_private_orphan(tmp_path, monkeypatch, store):
     gone = tmp_path / "gone"
     gone.mkdir()

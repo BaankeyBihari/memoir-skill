@@ -15,6 +15,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BaankeyBihari/memoir-skill/dashboard/internal/render"
@@ -40,6 +41,18 @@ type Server struct {
 	Hub       *Hub
 	Search    *store.SearchIndex
 	Version   string // reported by /api/health so `memoir-ui status` can show it
+	Warning   string // startup store warning shown as a banner (FR-5.7)
+	Cache     *store.StoreCache
+	// OnSelect starts watching and indexing a cached store chosen from the store menu (FR-5.7).
+	OnSelect func(root string) (*store.SearchIndex, error)
+
+	mu sync.RWMutex // guards StoreRoot, Search and Warning once serving
+}
+
+func (s *Server) current() (string, *store.SearchIndex) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.StoreRoot, s.Search
 }
 
 // NewServer constructs a dashboard HTTP server.
@@ -74,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/search", s.handleSearch)
 	mux.HandleFunc("GET /api/gc", s.handleGCList)
 	mux.HandleFunc("POST /api/gc/prune", s.handleGCPrune)
+	mux.HandleFunc("GET /api/stores", s.handleStores)
+	mux.HandleFunc("POST /api/stores/select", s.handleSelectStore)
 	mux.HandleFunc("GET /events", s.handleEvents)
 
 	return s.localhostGuard(mux)
@@ -161,11 +176,12 @@ func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	info, err := os.Stat(s.StoreRoot)
+	root, _ := s.current()
+	info, err := os.Stat(root)
 	exists := err == nil && info.IsDir()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":       "ok",
-		"store":        s.StoreRoot,
+		"store":        root,
 		"store_exists": exists,
 		"port":         s.Port,
 		"app":          appName,
@@ -175,7 +191,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleTree(w http.ResponseWriter, _ *http.Request) {
-	tree, err := store.Scan(s.StoreRoot)
+	root, _ := s.current()
+	tree, err := store.Scan(root)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -185,7 +202,8 @@ func (s *Server) handleTree(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	resolved, err := store.ResolveSafeFile(s.StoreRoot, relPath)
+	root, _ := s.current()
+	resolved, err := store.ResolveSafeFile(root, relPath)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidPath):
@@ -212,7 +230,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	kind, archived := store.ClassifyFile(cleanRel)
 	rawStr := string(raw)
 
-	doc, err := render.RenderDocument(s.StoreRoot, cleanRel, rawStr)
+	doc, err := render.RenderDocument(root, cleanRel, rawStr)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -244,9 +262,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	idx := s.Search
+	root, idx := s.current()
 	if idx == nil {
-		idx = store.NewSearchIndex(s.StoreRoot)
+		idx = store.NewSearchIndex(root)
 		_ = idx.Rebuild()
 	}
 
@@ -261,7 +279,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGCList(w http.ResponseWriter, _ *http.Request) {
-	orphans, err := store.ListOrphans(s.StoreRoot)
+	root, _ := s.current()
+	orphans, err := store.ListOrphans(root)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -269,6 +288,54 @@ func (s *Server) handleGCList(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"orphans": orphans,
 	})
+}
+
+func (s *Server) cachedStores() []string {
+	if s.Cache == nil {
+		return make([]string, 0)
+	}
+	return s.Cache.List()
+}
+
+func (s *Server) handleStores(w http.ResponseWriter, _ *http.Request) {
+	root, _ := s.current()
+	s.mu.RLock()
+	warning := s.Warning
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"stores":  s.cachedStores(),
+		"current": root,
+		"warning": warning,
+	})
+}
+
+// handleSelectStore switches to a cached store by index; it never accepts a path (FR-5.7).
+func (s *Server) handleSelectStore(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Index *int `json:"index"`
+	}
+	stores := s.cachedStores()
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Index == nil || *req.Index < 0 || *req.Index >= len(stores) {
+		writeJSONError(w, http.StatusBadRequest, "index of a cached store is required")
+		return
+	}
+	if s.OnSelect == nil {
+		writeJSONError(w, http.StatusNotImplemented, "store switching is not available")
+		return
+	}
+	root := stores[*req.Index]
+	idx, err := s.OnSelect(root)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.StoreRoot, s.Search, s.Warning = root, idx, ""
+	s.mu.Unlock()
+	if s.Hub != nil {
+		s.Hub.Broadcast(Event{Type: "store", Path: root, Timestamp: time.Now().UTC().Format(time.RFC3339)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"current": root})
 }
 
 func (s *Server) handleGCPrune(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +353,8 @@ func (s *Server) handleGCPrune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := store.PruneOrphan(s.StoreRoot, req.Path); err != nil {
+	root, idx := s.current()
+	if err := store.PruneOrphan(root, req.Path); err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidPath):
 			writeJSONError(w, http.StatusBadRequest, "invalid orphan path")
@@ -300,8 +368,8 @@ func (s *Server) handleGCPrune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.Search != nil {
-		_ = s.Search.Rebuild()
+	if idx != nil {
+		_ = idx.Rebuild()
 	}
 	if s.Hub != nil {
 		s.Hub.Broadcast(Event{

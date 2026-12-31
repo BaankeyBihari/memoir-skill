@@ -17,8 +17,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -126,9 +128,13 @@ func serve(args []string) {
 		log.Fatalf("invalid --port %d: must be between 1 and 65535", *port)
 	}
 
-	storeRoot, err := resolveStoreRoot(*storeFlag)
+	cache := storeCache()
+	storeRoot, warning, err := resolveStore(*storeFlag, cache)
 	if err != nil {
 		log.Fatalf("resolve store root: %v", err)
+	}
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, "[memoir-ui] "+warning)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	ln, err := net.Listen("tcp", addr)
@@ -136,26 +142,25 @@ func serve(args []string) {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 
-	searchIdx := store.NewSearchIndex(storeRoot)
-	if err := searchIdx.Rebuild(); err != nil {
-		log.Printf("%s: initial search index build: %v", appName, err)
-	}
-
 	hub := web.NewHub()
-	watcher, err := web.NewWatcher(storeRoot, hub, 100*time.Millisecond, func(web.Event) {
-		if err := searchIdx.Rebuild(); err != nil {
-			log.Printf("%s: search reindex error: %v", appName, err)
-		}
-	})
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	watch := storeWatch{ctx: ctx, hub: hub}
+	searchIdx, err := watch.start(storeRoot)
 	if err != nil {
 		log.Fatalf("init watcher: %v", err)
 	}
 
-	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	go watcher.Start(ctx)
-
 	srv := web.NewServer(storeRoot, *port, hub, searchIdx)
 	srv.Version = version
+	srv.Warning = warning
+	srv.Cache = cache
+	srv.OnSelect = func(root string) (*store.SearchIndex, error) {
+		idx, err := watch.start(root)
+		if err == nil {
+			touchStore(cache, root)
+		}
+		return idx, err
+	}
 
 	url := fmt.Sprintf("http://%s", addr)
 	log.Printf("%s listening on %s (store: %s)", appName, url, storeRoot)
@@ -170,15 +175,92 @@ func serve(args []string) {
 	}
 }
 
-func resolveStoreRoot(explicit string) (string, error) {
-	raw := strings.TrimSpace(explicit)
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("MEMOIR_STORE"))
-	}
-	if raw == "" {
-		raw = "~/.memoir"
-	}
+// storeWatch owns the search index and file watcher for the current store, so a store switch
+// stops the old watcher before starting the new one (FR-5.7).
+type storeWatch struct {
+	ctx    context.Context
+	hub    *web.Hub
+	mu     sync.Mutex
+	cancel context.CancelFunc
+}
 
+func (sw *storeWatch) start(root string) (*store.SearchIndex, error) {
+	idx := store.NewSearchIndex(root)
+	if err := idx.Rebuild(); err != nil {
+		log.Printf("%s: search index build: %v", appName, err)
+	}
+	watcher, err := web.NewWatcher(root, sw.hub, 100*time.Millisecond, func(web.Event) {
+		if err := idx.Rebuild(); err != nil {
+			log.Printf("%s: search reindex error: %v", appName, err)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	if sw.cancel != nil {
+		sw.cancel()
+	}
+	ctx, cancel := context.WithCancel(sw.ctx)
+	sw.cancel = cancel
+	go watcher.Start(ctx)
+	return idx, nil
+}
+
+// resolveStore picks the store per FR-5.7: --store, $MEMOIR_STORE, a cached launch directory, then ~/.memoir.
+// An invalid explicit store falls back to the default with a warning and is never cached.
+func resolveStore(explicit string, cache *store.StoreCache) (root, warning string, err error) {
+	def, err := expandStorePath("~/.memoir")
+	if err != nil {
+		return "", "", err
+	}
+	candidate := strings.TrimSpace(explicit)
+	if candidate == "" {
+		candidate = strings.TrimSpace(os.Getenv("MEMOIR_STORE"))
+	}
+	if candidate != "" {
+		path, err := expandStorePath(candidate)
+		if err != nil {
+			return "", "", err
+		}
+		if !store.ValidStore(path) {
+			return def, fmt.Sprintf("%s is not a memoir store (no valid store.json); showing %s", path, def), nil
+		}
+		return touchStore(cache, path), "", nil
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if real, err := filepath.EvalSymlinks(cwd); err == nil && slices.Contains(cache.List(), real) {
+			return touchStore(cache, real), "", nil
+		}
+	}
+	if store.ValidStore(def) {
+		return touchStore(cache, def), "", nil
+	}
+	return def, "", nil
+}
+
+// touchStore records a valid store under its canonical path and returns that path.
+// A cache write failure is logged and never blocks serving.
+func touchStore(cache *store.StoreCache, path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if err := cache.Touch(path); err != nil {
+		log.Printf("%s: store cache: %v", appName, err)
+	}
+	return path
+}
+
+func storeCache() *store.StoreCache {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return &store.StoreCache{Path: filepath.Join(dir, appName, "stores.json")}
+}
+
+func expandStorePath(raw string) (string, error) {
 	if raw == "~" || strings.HasPrefix(raw, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -278,6 +360,9 @@ func dashboard(args []string) error {
 
 	if h, ok := probe(*port); ok {
 		fmt.Printf("already running %s pid=%d\n", url, h.PID)
+		if err := announceStore(*storeFlag, h.Store, storeCache()); err != nil {
+			return err
+		}
 		openBrowser(url)
 		return nil
 	}
@@ -287,6 +372,26 @@ func dashboard(args []string) error {
 	}
 	fmt.Printf("started %s pid=%d log=%s\n", url, h.PID, logPath)
 	openBrowser(url)
+	return nil
+}
+
+// announceStore lets a running instance offer a newly requested store through the shared cache,
+// since the server never takes a path over HTTP (FR-5.7).
+func announceStore(requested, current string, cache *store.StoreCache) error {
+	if strings.TrimSpace(requested) == "" {
+		return nil
+	}
+	path, err := expandStorePath(strings.TrimSpace(requested))
+	if err != nil {
+		return err
+	}
+	if !store.ValidStore(path) {
+		fmt.Fprintf(os.Stderr, "[memoir-ui] %s is not a memoir store (no valid store.json); not added\n", path)
+		return nil
+	}
+	if path = touchStore(cache, path); path != current {
+		fmt.Printf("memoir-ui already runs with %s; choose %s from the store menu\n", current, path)
+	}
 	return nil
 }
 

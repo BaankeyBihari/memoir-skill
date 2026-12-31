@@ -99,7 +99,8 @@ When `[text]` is empty, the content is extracted from the recent conversation.
 memoir-ui --port 7337 --store ~/.memoir --open
 ```
 
-- Flags: `--port` (default `7337`), `--store` (defaults to `$MEMOIR_STORE` or `~/.memoir`), `--open`, `--version`.
+- Flags: `--port` (default `7337`), `--store` (defaults to `$MEMOIR_STORE`, then the launch folder if it is a remembered store, then `~/.memoir`), `--open`, `--version`.
+- Every valid store you open is remembered in `<user config dir>/memoir-ui/stores.json` and listed in the header's store menu; stores that are gone are dropped. A path without a valid `store.json` is not opened: `memoir-ui` shows `~/.memoir` with a warning banner instead.
 - Subcommands (each takes `--port`):
 
 | Command | Effect |
@@ -159,6 +160,8 @@ For agents without shell access, run `memoir.py resume | pbcopy`, clear the chat
 ## Store location
 
 The default store is `~/.memoir`. Set `MEMOIR_STORE` to override its root. Run `memoir.py path` in your working directory to find its fragment store. Grant your agent write access to the store root if the CLI reports exit code 3. See [SPEC.md](SPEC.md) for the project, clone, worktree, pinned, and standalone layout.
+
+The store root holds a `store.json` marker that `memoir.py` writes on its first write, including for stores created before the marker existed. If `MEMOIR_STORE` points at a non-empty folder that is not a memoir store, the CLI refuses to write and prints `is not a memoir store`.
 
 Set `MEMOIR_AGENT=<name>` (lowercase letters, digits and hyphens) for an agent that should keep private memory. It still shares decisions, references and feedback through the main store, and keeps its state and tasks under `agents/<name>/`, which the wiki and dashboard never read. Every fragment write appends an `Agent:` audit line from `memoir.py stamp`.
 

@@ -4,6 +4,7 @@ Default store root (`$STORE_ROOT`) SHALL resolve from `$MEMOIR_STORE` if set, ot
 
 ```text
 ~/.memoir/
+├── store.json                                     # Store marker: {"schema": 2, "created_by": "...", "created_at": "..."}
 ├── config.toml                                    # Optional global configuration
 ├── manifest.json                                  # Installer artifact & CLI config-edit rollback manifest
 ├── pinned.json                                    # Canonical realpaths of user-pinned non-Git roots
@@ -113,7 +114,8 @@ wiki's `index.md` or edit its pages.
 
 ## JSON records
 
-All seven files are UTF-8 JSON. Missing pinned.json means an empty array.
+All eight files are UTF-8 JSON. Missing pinned.json means an empty array.
+`memoir-ui` keeps its list of known stores in `<user config dir>/memoir-ui/stores.json`, never inside a store (SRD FR-5.7).
 
 | File | JSON shape | Meaning |
 | --- | --- | --- |
@@ -123,6 +125,7 @@ All seven files are UTF-8 JSON. Missing pinned.json means an empty array.
 | workspace.json | `{"root":"/workspace","last_seen":"2026-01-01T00:00:00+00:00"}` | Required strings, canonical pinned root and ISO-8601 timestamp |
 | meta.json | `{"remote":"https://host/owner/repo","sync_to_repo":false,"sync_target":"docs/wiki"}` | Optional repo configuration. Remote is a string, mirror flag a boolean (default false), target a repo-relative directory string (default docs/wiki). |
 | pinned.json | `["/absolute/workspace"]` | Array of unique canonical absolute directory strings |
+| store.json | `{"schema":2,"created_by":"2026.12.1","created_at":"2026-01-01T00:00:00+00:00"}` | Store marker written by `memoir.py` on the first write, never rewritten. `schema` (integer, layout version) is the only field checked; `created_by` (installed skill `VERSION` or `dev`) and `created_at` are informational (SRD FR-1.10). |
 | manifest.json | `{"schema_version":1,"store":"/path","updated_at":"...","artifacts":[...],"config_edits":[...]}` | Installer ledger of copied skill directories, `memoir-ui` binary, created parent directories, and CLI config edits for rollback by `scripts/uninstall.sh`. |
 
 ## Fragment headers
