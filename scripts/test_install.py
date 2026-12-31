@@ -15,6 +15,10 @@ SCRIPT = Path(__file__).with_name("install.sh")
 UNINSTALL_SCRIPT = Path(__file__).with_name("uninstall.sh")
 REPO_ROOT = SCRIPT.resolve().parent.parent
 
+# Keep the developer's own CLI profile overrides out of every installer run.
+for _var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+    os.environ.pop(_var, None)
+
 UTF8 = "utf-8"
 GIT = shutil.which("git") or "git"
 
@@ -817,6 +821,87 @@ class TestInstaller(unittest.TestCase):
             self.assertFalse((home / REL_CLAUDE_SKILLS).exists())
             self.assertFalse((home / REL_CLAUDE_SETTINGS).exists())
             self.assertFalse((store / MANIFEST_JSON).exists())
+
+
+    def test_cli_home_overrides_install_and_uninstall_after_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            store = tmp_path / "store"
+            claude_custom = home / "profiles/claude work"
+            codex_custom = home / "profiles/codex work"
+            for d in (home / REL_CLAUDE_DIR, claude_custom, codex_custom):
+                d.mkdir(parents=True)
+            env = {**os.environ, "HOME": str(home), "MEMOIR_STORE": ""}
+            override_env = {**env, "CLAUDE_CONFIG_DIR": str(claude_custom), "CODEX_HOME": str(codex_custom)}
+            install = [str(SCRIPT), FLAG_SKILLS_ONLY, FLAG_STORE, str(store)]
+
+            subprocess.run(install, env=override_env, check=True)
+            first = json.loads((store / MANIFEST_JSON).read_text(encoding=UTF8))
+            claude_text = (claude_custom / "settings.json").read_text(encoding=UTF8)
+            codex_text = (codex_custom / "config.toml").read_text(encoding=UTF8)
+            subprocess.run(install, env=override_env, check=True)
+            second = json.loads((store / MANIFEST_JSON).read_text(encoding=UTF8))
+
+            self.assertEqual(first["artifacts"], second["artifacts"])
+            self.assertEqual(first["config_edits"], second["config_edits"])
+            self.assertEqual((claude_custom / "settings.json").read_text(encoding=UTF8), claude_text)
+            self.assertEqual((codex_custom / "config.toml").read_text(encoding=UTF8), codex_text)
+            self.assertEqual(
+                {e["path"] for e in second["config_edits"]},
+                {(claude_custom / "settings.json").resolve().as_posix(), (codex_custom / "config.toml").resolve().as_posix()},
+            )
+            for parent in (home / REL_AGENTS_SKILLS, claude_custom / "skills", codex_custom / "skills"):
+                for name in SKILLS:
+                    self.assertTrue((parent / name / SKILL_MD).is_file())
+            self.assertEqual(
+                tomllib.loads(codex_text)["sandbox_workspace_write"]["writable_roots"],
+                [store.resolve().as_posix()],
+            )
+            # The inactive default Claude profile stays untouched; the absent default Codex profile is not created.
+            self.assertEqual(list((home / REL_CLAUDE_DIR).iterdir()), [])
+            self.assertFalse((home / REL_CODEX_DIR).exists())
+
+            # Uninstall after switching back to the default profiles still rolls back the custom ones.
+            subprocess.run([str(UNINSTALL_SCRIPT), FLAG_STORE, str(store)], env=env, check=True)
+            for d in (claude_custom, codex_custom, home / REL_CLAUDE_DIR):
+                self.assertEqual(list(d.iterdir()), [])
+            self.assertFalse((home / ".agents").exists())
+            self.assertFalse((store / MANIFEST_JSON).exists())
+
+    def test_cli_home_single_override_empty_and_outside_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home = tmp_path / "home"
+            claude_custom = home / "claude alt"
+            outside = tmp_path / "outside codex"
+            for d in (home / REL_CLAUDE_DIR, home / REL_CODEX_DIR, claude_custom, outside):
+                d.mkdir(parents=True)
+            env = {**os.environ, "HOME": str(home), "MEMOIR_STORE": ""}
+
+            # Claude override only; an empty CODEX_HOME falls back to ~/.codex.
+            subprocess.run(
+                [str(SCRIPT), FLAG_SKILLS_ONLY],
+                env={**env, "CLAUDE_CONFIG_DIR": str(claude_custom), "CODEX_HOME": ""},
+                check=True,
+            )
+            self.assertTrue((claude_custom / "skills" / SKILL_MEMOIR / SKILL_MD).is_file())
+            self.assertTrue((claude_custom / "settings.json").is_file())
+            self.assertEqual(list((home / REL_CLAUDE_DIR).iterdir()), [])
+            self.assertTrue((home / REL_CODEX_SKILLS / SKILL_MEMOIR / SKILL_MD).is_file())
+            self.assertTrue((home / REL_CODEX_CONFIG).is_file())
+
+            # A CODEX_HOME outside $HOME is skipped with a warning.
+            res = subprocess.run(
+                [str(SCRIPT), FLAG_SKILLS_ONLY],
+                env={**env, "CODEX_HOME": str(outside)},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("CLI directory must be inside $HOME", res.stderr)
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertTrue((home / REL_CLAUDE_SKILLS / SKILL_MEMOIR / SKILL_MD).is_file())
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ configure_cli_store_access() {
         echo "[Memoir] python3 not found; skipping automatic CLI store permission setup for $store" >&2
         return 0
     fi
-    python3 - "$store" "$HOME" "$tmp/config-edits.jsonl" <<'PY'
+    python3 - "$store" "$HOME" "$tmp/config-edits.jsonl" "$claude_root" "$codex_root" <<'PY'
 import json
 import os
 import re
@@ -178,9 +178,8 @@ def same_claude_path(entry: object, store_real: Path, home_real: Path) -> bool:
         return False
 
 
-def configure_claude(home_real: Path, store_real: Path, edits: list[dict]) -> None:
-    claude_dir = home_real / ".claude"
-    if not claude_dir.is_dir():
+def configure_claude(claude_dir: Path | None, home_real: Path, store_real: Path, edits: list[dict]) -> None:
+    if claude_dir is None or not claude_dir.is_dir():
         return
     settings_path = claude_dir / "settings.json"
     file_existed = settings_path.exists()
@@ -398,9 +397,8 @@ def format_toml_array(items: list[str], indent: str, multiline: bool) -> str:
     return "\n".join(lines)
 
 
-def configure_codex(home_real: Path, store_real: Path, edits: list[dict]) -> None:
-    codex_dir = home_real / ".codex"
-    if not codex_dir.is_dir():
+def configure_codex(codex_dir: Path | None, home_real: Path, store_real: Path, edits: list[dict]) -> None:
+    if codex_dir is None or not codex_dir.is_dir():
         return
     if tomllib is None:
         print("[Memoir] Warning: tomllib requires Python 3.11+; skipping Codex CLI config", file=sys.stderr)
@@ -551,11 +549,13 @@ def configure_pi(home_real: Path, store_real: Path, edits: list[dict]) -> None:
 
 def main() -> None:
     store_arg, home_arg, edits_out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    claude_dir = Path(sys.argv[4]) if sys.argv[4] else None
+    codex_dir = Path(sys.argv[5]) if sys.argv[5] else None
     home_real = Path(home_arg).resolve()
     store_real = expand_home(store_arg, home_real).resolve()
     edits: list[dict] = []
-    configure_claude(home_real, store_real, edits)
-    configure_codex(home_real, store_real, edits)
+    configure_claude(claude_dir, home_real, store_real, edits)
+    configure_codex(codex_dir, home_real, store_real, edits)
     configure_antigravity(home_real, store_real, edits)
     configure_pi(home_real, store_real, edits)
     if edits:
@@ -567,6 +567,19 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 PY
+}
+
+# Prints the CLI directory as a $HOME-based path, or nothing when it is absent
+# or resolves outside $HOME (uninstall.sh only removes paths inside $HOME).
+cli_root() {
+    local dir=$1 real home_real
+    [[ -d $dir ]] || return 0
+    real=$(cd "$dir" && pwd -P) && home_real=$(cd "$HOME" && pwd -P) || return 0
+    if [[ $real == "$home_real"/* ]]; then
+        printf '%s\n' "$HOME${real#"$home_real"}"
+    else
+        echo "[Memoir] Warning: skipping $dir: CLI directory must be inside \$HOME" >&2
+    fi
 }
 
 record_missing_parents() {
@@ -836,11 +849,13 @@ if "$skills"; then
         skills_root="$src/skills"
     fi
 
+    claude_root=$(cli_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
+    codex_root=$(cli_root "${CODEX_HOME:-$HOME/.codex}")
     skill_parents=("$HOME/.agents/skills")
     allow_migration=(false)
-    for cli_root in "$HOME/.claude" "$HOME/.codex" "$HOME/.pi/agent" "$HOME/.gemini/antigravity"; do
-        if [[ -d $cli_root ]]; then
-            skill_parents+=("$cli_root/skills")
+    for root in "$claude_root" "$codex_root" "$HOME/.pi/agent" "$HOME/.gemini/antigravity"; do
+        if [[ -n $root && -d $root ]]; then
+            skill_parents+=("$root/skills")
             allow_migration+=(true)
         fi
     done

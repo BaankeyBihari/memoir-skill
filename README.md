@@ -29,6 +29,8 @@ Installer flags:
 | `--store <path>` | Initialize a custom store path instead of `~/.memoir` |
 | `--version <YYYY.M.N>` | Pin a specific release tag (e.g. `2026.11.3`) |
 
+The installer uses the active Claude Code and Codex profiles: `$CLAUDE_CONFIG_DIR` (default `~/.claude`) and `$CODEX_HOME` (default `~/.codex`). It skips a profile directory outside `$HOME` with a warning. Uninstall reverts the profile that was installed into, even after you change or unset these variables.
+
 ### Uninstall
 
 Uses `$MEMOIR_STORE/manifest.json` (`~/.memoir/manifest.json` by default) to remove copied skills, `memoir-ui`, empty installer-created parent directories, and CLI config entries added during install while preserving all stored memories and wikis:
