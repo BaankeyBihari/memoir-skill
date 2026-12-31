@@ -934,7 +934,7 @@ button.chain-node:hover {
 
 .backlinks-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 10px;
 }
 
@@ -942,6 +942,9 @@ button.chain-node:hover {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
   padding: 10px 12px;
   border-radius: 6px;
   background: var(--bg);
@@ -956,21 +959,50 @@ button.chain-node:hover {
 
 .backlink-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .backlink-title {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   font-size: 0.88rem;
+  line-height: 1.35;
   color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.backlink-top .badge {
+  flex-shrink: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backlink-path {
+  min-width: 0;
+  font-size: 0.73rem;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .backlink-snippet {
+  min-width: 0;
   font-size: 0.8rem;
   color: var(--muted);
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 .raw-markdown {

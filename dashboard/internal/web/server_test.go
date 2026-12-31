@@ -73,8 +73,8 @@ func writeWebTestFile(t *testing.T, path, content string) {
 func verifyEmbeddedAssets(t *testing.T, h http.Handler) {
 	t.Helper()
 	assetChecks := map[string][]string{
-		"/assets/app.css":     {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none"},
-		"/assets/app.js":      {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide"},
+		"/assets/app.css":     {".sidebar-resizer", "--sidebar-width", "--topbar-height", "-webkit-user-drag: none", ".backlink-path"},
+		"/assets/app.js":      {"initSidebarResize", "formatTreeFileLabel", "updateActiveTreeSelection", "syncFromLocationHash", "draggable = false", "disconnectSSE", "visibilitychange", "pagehide", "formatBacklinkPath"},
 		"/assets/favicon.svg": {"<svg", `viewBox="0 0 32 32"`, "#38bdf8"},
 	}
 	for asset, markers := range assetChecks {
